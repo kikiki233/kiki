@@ -1,0 +1,57 @@
+\documentclass{article}
+\usepackage{algorithm}    
+\usepackage{algorithmic}  
+\usepackage{amsmath,amssymb} 
+
+\begin{document}
+	
+	\begin{algorithm}[htbp]
+		\caption{Nested Closed-Loop SABO-Optuna Integrated Optimization}
+		\begin{algorithmic}[1]
+			\REQUIRE 
+			Full dataset $\mathcal{D}_{full}$, hyperparameter space $\Omega$, base model $\mathcal{M}$, max trials $N_{trial}$, SABO iterations $T_{sabo}$, population size $N_{pop}$, fast epochs $E_{fast}$, coefficient $v$, random factor $r_i \sim \mathcal{U}(0,1)$
+			\ENSURE 
+			Optimized model $\mathcal{M}_{final}$, Test loss $\mathcal{L}_{test}$
+			
+			\STATE Initialize Optuna study $\mathcal{S}$ with TPE sampler and MedianPruner
+			\STATE Split $\mathcal{D}_{full}$ into $\mathcal{D}_{train}, \mathcal{D}_{val}, \mathcal{D}_{test}$
+			\STATE $\mathcal{D}_{sabo} = \text{Sample}(\mathcal{D}_{train}, 0.05)$; $\mathcal{D}_{train}^{res} = \mathcal{D}_{train} \setminus \mathcal{D}_{sabo}$
+			\STATE $\mathcal{D}_{sabo} \cap \mathcal{D}_{train}^{res} = \emptyset$, $\mathcal{D}_{sabo} \cap \mathcal{D}_{val} = \emptyset$, $\mathcal{D}_{sabo} \cap \mathcal{D}_{test} = \emptyset$
+			
+			\FOR{$trial = 1$ \TO $N_{trial}$}
+			\STATE $\Theta_t = \mathcal{S}.\text{sample}(\Omega)$
+			\STATE $\mathcal{M}(\Theta_t)$
+			\STATE $\{W_1,...,W_{N_{pop}}\} \sim \text{Uniform}(\Psi)$
+			\FOR{$iter = 1$ \TO $T_{sabo}$}
+			\STATE $\mathcal{F}(W_i \mid \Theta_t) = \text{Loss}(\mathcal{M}(\Theta_t,W_i), \mathcal{D}_{sabo})$
+			\IF{$iter>5$ and $|\mathcal{F}_{best}-\mathcal{F}_{avg}| < 10^{-5}$}
+			\STATE break
+			\ENDIF
+			\[
+			W_i^{new} = W_i + r_i \cdot \frac{1}{N_{pop}} \sum_{j=1}^{N_{pop}} \left[ \text{sign}\left(\mathcal{F}(W_i \mid \Theta_t)-\mathcal{F}(W_j \mid \Theta_t)\right) \cdot (W_i - v \cdot W_j) \right]
+			\]
+			\ENDFOR
+			\STATE $W_t^* = \arg\min\limits_{W \in \Psi} \mathcal{F}(W \mid \Theta_t)$
+			\STATE Store $(\Theta_t, W_t^*)$ in trial metadata
+			\STATE $\mathcal{M}_{init} = \mathcal{M}(\Theta_t, W_t^*)$
+			\FOR{$epoch=1$ \TO $E_{fast}$}
+			\STATE Train $\mathcal{M}_{init}$ on $\mathcal{D}_{train}^{res}$ for 1 epoch
+			\STATE $\mathcal{L}_{val}^{epoch} = \text{Loss}(\mathcal{M}_{init}, \mathcal{D}_{val})$
+			\STATE $\mathcal{S}.\text{report}(\mathcal{L}_{val}^{epoch}, epoch)$
+			\IF{$\mathcal{S}.\text{should\_prune}(trial)$}
+			\STATE Prune trial
+			\ENDIF
+			\ENDFOR
+			\STATE $\mathcal{L}_{val}(\Theta_t, W_t^*) = \text{Loss}(\mathcal{M}_{init}, \mathcal{D}_{val})$
+			\STATE $\mathcal{S}.\text{report}(\mathcal{L}_{val}(\Theta_t, W_t^*), trial)$
+			\ENDFOR
+			\STATE $\Theta^* = \mathcal{S}.\text{best\_trial.params}$
+			\STATE $W^* = \mathcal{S}.\text{best\_trial.metadata}[W\_star]$
+			\STATE $\mathcal{M}_{final} = \mathcal{M}(\Theta^*, W^*)$
+			\STATE Train $\mathcal{M}_{final}$ on $\mathcal{D}_{train}$ until convergence
+			\STATE $\mathcal{L}_{test} = \text{Loss}(\mathcal{M}_{final}, \mathcal{D}_{test})$
+			\RETURN $\mathcal{M}_{final}, \mathcal{L}_{test}$
+		\end{algorithmic}
+	\end{algorithm}
+	
+\end{document}

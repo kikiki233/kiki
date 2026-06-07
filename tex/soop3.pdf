@@ -1,0 +1,70 @@
+\documentclass{ctexart} % 中文论文用ctexart，英文论文替换为article
+
+% 必需宏包（按规范顺序加载）
+\usepackage{amsmath}    % 数学公式基础
+\usepackage{amssymb}    % 数学符号（空集\emptyset等）
+\usepackage{algorithm}  % 算法浮动环境
+\usepackage{algorithmic}% 伪代码命令（\STATE/\FOR等）
+\usepackage{float}      % 支持[H]强制位置
+
+\begin{document}
+
+\begin{algorithm}[H]
+\caption{Nested Closed-Loop SABO-Optuna Integrated Optimization Algorithm}
+\begin{algorithmic}[1] % [1] 表示行号从1开始
+\REQUIRE 
+Full dataset $\mathcal{D}_{full}$, predefined hyperparameter search space $\Omega$, base model structure $\mathcal{M}$,
+max Optuna trials $N_{trial}$, max SABO iterations $T_{sabo}$, SABO population size $N_{pop}$,
+fast training epochs $E_{fast}$, max final training epochs $E_{final}$, subtraction coefficient $v$
+\ENSURE  Optimized prediction model $\mathcal{M}_{final}$
+
+\STATE \textbf{Stage 0: Data Isolation Preprocessing}
+\STATE Split full dataset: $\mathcal{D}_{train}, \mathcal{D}_{val}, \mathcal{D}_{test} = \text{Split}(\mathcal{D}_{full}, \text{ratio}=[0.7, 0.1, 0.2])$
+\STATE Extract SABO exclusive evaluation set: $\mathcal{D}_{sabo} = \text{Sample}(\mathcal{D}_{train}, \text{ratio}=0.05)$
+\STATE Enforce hard isolation constraint: $\mathcal{D}_{sabo} \cap \mathcal{D}_{val} = \emptyset$, $\mathcal{D}_{sabo} \cap \mathcal{D}_{test} = \emptyset$
+
+\STATE \textbf{Stage 1: Initialization and Configuration}
+\STATE \textit{Define hierarchical hyperparameter search space:}
+\STATE \quad $\Omega = \Omega_{train} \times \Omega_{struct} \times \Omega_{lr} \times \Omega_{reg}$
+\STATE \quad \quad $\Omega_{train}$: Training optimization (learning rate, weight decay)
+\STATE \quad \quad $\Omega_{struct}$: Model structure (conv kernel size, LSTM hidden dim, dropout rate)
+\STATE \quad \quad $\Omega_{lr}$: Learning rate scheduling (period, amplitude)
+\STATE \quad \quad $\Omega_{reg}$: Regularization (gradient clip threshold)
+\STATE Initialize Optuna study: 
+\STATE \quad $\mathcal{S} = \text{optuna.create\_study}(\text{sampler}=\text{TPESampler}(), \text{pruner}=\text{MedianPruner}(), \text{direction}=\text{minimize})$
+\STATE Define SABO parameters: population size $N_{pop}$, max iterations $T_{sabo}$, subtraction coefficient $v$
+
+\STATE \textbf{Stage 2: Outer Loop (Optuna-Driven Hyperparameter Sampling and Evaluation)}
+\FOR{$trial = 1$ \TO $N_{trial}$}
+\STATE Sample hyperparameter combination: $\Theta_t = \mathcal{S}.\text{sample}(\Omega)$
+\STATE Build model structure with fixed architecture: $\mathcal{M}(\Theta_t)$
+\STATE \textbf{Inner Loop (SABO Adaptive Weight Optimization)}
+\STATE Initialize weight population in $\mathcal{M}(\Theta_t)$'s space: $\{W_1, W_2, ..., W_{N_{pop}}\} \sim \text{Uniform}(\Psi)$
+\FOR{$iter = 1$ \TO $T_{sabo}$}
+\STATE Evaluate fitness \textit{only on $\mathcal{D}_{sabo}$}:
+\STATE \quad $\mathcal{F}(W_i | \Theta_t) = \text{Loss}(\mathcal{M}(\Theta_t, W_i), \mathcal{D}_{sabo}), \quad \forall i$
+\STATE Update population via v-subtraction operator:
+\STATE \quad $W_i^{new} = W_i + r_i \odot \frac{1}{N_{pop}} \sum_{j=1}^{N_{pop}} \left[ \text{sign}\left( \mathcal{F}(W_i) - \mathcal{F}(W_j) \right) \cdot \left( W_i - v \odot W_j \right) \right]$
+\ENDFOR
+\STATE Get optimal initial weight for current $\Theta_t$: $W_t^* = \arg\min_{W \in \Psi} \mathcal{F}(W | \Theta_t)$
+\STATE Store $(\Theta_t, W_t^*)$ in trial metadata
+
+\STATE \textbf{Back to Outer Loop: Fast Training and Performance Evaluation}
+\STATE Initialize model with $\Theta_t + W_t^*$: $\mathcal{M}_{init} = \mathcal{M}(\Theta_t, W_t^*)$
+\STATE Fast train on $\mathcal{D}_{train}$ for $E_{fast}$ epochs
+\STATE Evaluate validation loss on $\mathcal{D}_{val}$: $\mathcal{L}_{val}(\Theta_t, W_t^*) = \text{Loss}(\mathcal{M}_{init}, \mathcal{D}_{val})$
+\STATE Prune invalid trial: if $\mathcal{L}_{val}(\Theta_t, t) > \text{Median}(\{\mathcal{L}_{val}(\Theta_i, t) | i < t\})$, then terminate
+\STATE Update Optuna study: $\mathcal{S}.\text{report}(\mathcal{L}_{val}, trial)$
+\ENDFOR
+
+\STATE \textbf{Stage 3: Global Optimal Output and Final Training}
+\STATE Retrieve global optimal solution from best trial:
+\STATE \quad $(\Theta^*, W^*) = \left( \mathcal{S}.\text{best\_trial}.\text{params}, \mathcal{S}.\text{best\_trial}.\text{metadata}[W^*] \right)$
+\STATE Build final model: $\mathcal{M}_{final} = \mathcal{M}(\Theta^*, W^*)$
+\STATE Train on full $\mathcal{D}_{train}$ until convergence
+\STATE Evaluate generalization performance on held-out $\mathcal{D}_{test}$
+\RETURN $\mathcal{M}_{final}$
+\end{algorithmic}
+\end{algorithm}
+
+\end{document}
